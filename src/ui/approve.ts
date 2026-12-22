@@ -346,9 +346,11 @@ export function startApprovalPage(
   });
 }
 
-function defaultOpen(log: (message: string) => void): (url: string) => void {
+export function defaultOpen(log: (message: string) => void): (url: string) => void {
   return (url) => {
-    execFile("open", [url], (err) => {
+    // loadConfig puts .env into process.env, so a plain execFile would hand the token to `open`.
+    const { ADAPTY_TOKEN: _token, ...env } = process.env;
+    execFile("open", [url], { env }, (err) => {
       if (err) log("approval page: could not open browser");
     });
   };
