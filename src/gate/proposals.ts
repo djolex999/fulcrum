@@ -7,7 +7,7 @@
 // 30 minute expiry, inFlight before the first await, at most once, failed with a redacted reason and no retry.
 
 import { randomUUID } from "node:crypto";
-import { AdaptyCliError, type AdaptyCli } from "../adapty/cli.js";
+import { AdaptyCliError, isNotWritten, type AdaptyCli } from "../adapty/cli.js";
 import type { AbTestSummary, ApprovedCreate, Audience, Placement } from "../adapty/types.js";
 import { checkCreate, isApprover, type PolicyState } from "../policy/policy.js";
 import { redactSecrets } from "../safety/secrets.js";
@@ -93,7 +93,7 @@ export function createProposals(deps: {
     return { ...rest, flows: rest.flows.map((f) => ({ ...f })) };
   };
 
-  function record(p: Proposal, tool: string): void {
+  function record(p: Proposal, tool: string, notWritten = false): void {
     ledger.append({
       id: p.actionId,
       ts: now().toISOString(),
@@ -113,6 +113,7 @@ export function createProposals(deps: {
       reason: p.reason,
       ...(p.approvedBy !== undefined ? { approvedBy: p.approvedBy } : {}),
       ...(p.cliExit !== undefined ? { cliExit: p.cliExit } : {}),
+      ...(notWritten ? { notWritten } : {}),
     });
   }
 
@@ -125,10 +126,19 @@ export function createProposals(deps: {
     return true;
   }
 
-  // Executed writes today (UTC), from the durable ledger: stops and creates both count, a restart does not reset it.
+  // Writes today (UTC), from the durable ledger: stops and creates both count, a restart does not reset it.
+  // An approved write counts from the approval on (or two approvals at once would both fit under the limit), and it stops
+  // counting only if it certainly changed nothing: a create that timed out may still have left a draft in Adapty.
+  // Call it after the last await before the decision, never before one.
   function writesToday(): number {
     const today = now().toISOString().slice(0, 10);
-    return ledger.all().filter((e) => e.tool.startsWith("execute_") && e.status === "executed" && e.ts.slice(0, 10) === today).length;
+    const writes = new Set<string>();
+    for (const e of ledger.all()) {
+      if (e.ts.slice(0, 10) !== today) continue;
+      if (e.status === "approved" || e.status === "executed") writes.add(e.id);
+      else if (e.status === "failed" && e.notWritten) writes.delete(e.id);
+    }
+    return writes.size;
   }
 
   // Flow and paywall tests: the CLI lists one type at a time, and a live test of either type makes the placement busy.
@@ -192,10 +202,11 @@ export function createProposals(deps: {
       let notes: string[] = [];
       let passed: string[] | undefined;
       try {
+        const live = await liveTests();
         const r = checkCreate(
           policy,
           { placementDeveloperId: key, placementId: i.placement.id, challengerWeight: i.challengerWeight, writesToday: writesToday() },
-          await liveTests(),
+          live,
         );
         if (r.ok) {
           p.status = "pending";
@@ -259,10 +270,12 @@ export function createProposals(deps: {
     try {
       // Re-check at approval time: a test may have gone live on the placement since the proposal.
       try {
+        const live = await liveTests();
+        // No await from here to the "approved" ledger entry below, so a parallel approval sees this write in writesToday().
         const r = checkCreate(
           policy,
           { placementDeveloperId: p.placement, placementId: p.placementId, challengerWeight: p.flows[1]?.weight ?? 100, writesToday: writesToday() },
-          await liveTests(),
+          live,
         );
         if (!r.ok) {
           p.status = "blocked";
@@ -296,6 +309,7 @@ export function createProposals(deps: {
         title: p.title,
         goal: p.goal,
       } as ApprovedCreate;
+      let notWritten = false;
       try {
         if (!cli.createTest) throw new Error("creating tests is not available");
         const { abTestId } = await cli.createTest(token);
@@ -305,10 +319,11 @@ export function createProposals(deps: {
         p.reason = `draft ${abTestId} created; starting it is your decision in Adapty`;
       } catch (err) {
         p.status = "failed";
+        notWritten = isNotWritten(err);
         if (err instanceof AdaptyCliError) p.cliExit = err.code;
         p.reason = redactSecrets(`create failed, nothing was retried: ${err instanceof Error ? err.message : String(err)}`);
       }
-      record(p, "execute_create");
+      record(p, "execute_create", notWritten);
       return view(p);
     } finally {
       p.inFlight = false;

@@ -21,6 +21,8 @@ export interface LedgerEntry {
   reason: string;
   approvedBy?: string;
   cliExit?: number;
+  /** On a failed write: true if it certainly changed nothing in Adapty. Absent means it may have. */
+  notWritten?: true;
 }
 
 /** Append-only JSONL audit log. No update or delete API by design. */

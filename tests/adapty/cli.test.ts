@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AdaptyCliError, createAdaptyCli, type Runner } from "../../src/adapty/cli.js";
+import { AdaptyCliError, createAdaptyCli, createRunner, isNotWritten, type Runner } from "../../src/adapty/cli.js";
 import type { ApprovedStop } from "../../src/adapty/types.js";
 
 const detailFixture = JSON.parse(
@@ -98,13 +98,47 @@ describe("createAdaptyCli", () => {
     ]);
   });
 
-  it("stopTest args", async () => {
-    const { run, calls } = fakeRunner([{ stdout: "{}" }, { stdout: JSON.stringify(detailFixture) }]);
-    const action = { abTestId: "a1", winnerArmId: "f1" } as unknown as ApprovedStop;
-    const detail = await createAdaptyCli({ appId: APP, token: TOKEN, run }).stopTest(action);
-    expect(calls[0]?.args).toEqual(["ab-tests", "stop", "a1", "--app", APP, "--winner", "f1", "-y", "--json"]);
-    expect(calls[1]?.args.slice(0, 3)).toEqual(["ab-tests", "get", "a1"]);
+  const STOP = { abTestId: "a1", winnerArmId: "f1" } as unknown as ApprovedStop;
+  const inState = (state: string) => ({ stdout: JSON.stringify({ ...detailFixture, state }) });
+
+  it("stopTest args: reads the test, stops it once, confirms it is completed", async () => {
+    const { run, calls } = fakeRunner([inState("live"), { stdout: "{}" }, inState("completed")]);
+    const detail = await createAdaptyCli({ appId: APP, token: TOKEN, run }).stopTest(STOP);
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.args.slice(0, 3)).toEqual(["ab-tests", "get", "a1"]);
+    expect(calls[1]?.args).toEqual(["ab-tests", "stop", "a1", "--app", APP, "--winner", "f1", "-y", "--json"]);
+    expect(calls[2]?.args.slice(0, 3)).toEqual(["ab-tests", "get", "a1"]);
+    expect(detail.state).toBe("completed");
     expect(detail.arms).toHaveLength(2);
+  });
+
+  it("AC-4 stopTest sends no stop when the test is no longer live", async () => {
+    const { run, calls } = fakeRunner([inState("completed")]);
+    await expect(createAdaptyCli({ appId: APP, token: TOKEN, run }).stopTest(STOP)).rejects.toThrow(/completed, not live; no stop was sent/);
+    expect(calls.some((c) => c.args[1] === "stop")).toBe(false);
+  });
+
+  it("AC-4 stopTest fails when Adapty still shows the test live after the stop", async () => {
+    const { run } = fakeRunner([inState("live"), { stdout: "{}" }, inState("live")]);
+    await expect(createAdaptyCli({ appId: APP, token: TOKEN, run }).stopTest(STOP)).rejects.toThrow(/still shows the test as live/);
+  });
+
+  it("a failed stop is marked not written only when that is certain", async () => {
+    const rejected = { stdout: JSON.stringify({ error: { message: "gone", status: 404 } }), code: 4 };
+    const outcomes: [string, Array<{ stdout?: string; code?: number }>, boolean][] = [
+      ["test already completed", [inState("completed")], true],
+      ["test cannot be read first", [{ code: 1 }], true],
+      ["stop rejected", [inState("live"), rejected], true],
+      ["stop fails without a status", [inState("live"), { code: 1 }], false],
+      ["stop sent, confirmation rejected", [inState("live"), { stdout: "{}" }, rejected], false],
+      ["stop sent, still live", [inState("live"), { stdout: "{}" }, inState("live")], false],
+    ];
+    for (const [name, responses, certain] of outcomes) {
+      const { run } = fakeRunner(responses);
+      const err = await createAdaptyCli({ appId: APP, token: TOKEN, run }).stopTest(STOP).catch((e: unknown) => e);
+      expect(err, name).toBeInstanceOf(Error);
+      expect(isNotWritten(err), name).toBe(certain);
+    }
   });
 
   it("listTests keeps a test with no placement instead of failing the whole list", async () => {
@@ -138,4 +172,10 @@ describe("createAdaptyCli", () => {
     const args = calls[0]?.args ?? [];
     expect(args[args.indexOf("--type") + 1]).toBe("paywall");
   });
+
+  it("a hung CLI call is killed and reported, never awaited forever", async () => {
+    const r = await createRunner(200)(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { PATH: process.env.PATH ?? "" });
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain("timed out");
+  }, 5_000);
 });
