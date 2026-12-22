@@ -74,9 +74,9 @@ export function buildStory(data: Dataset, plans: TestPlan[], opts: { fallbackK?:
   if (!last) throw new Error("Settings timeline has no looks");
   const lastVerdict = judgeTest(sPlan, data, { ...opts, asOf: lookEnd(sPd, last.k) });
 
-  // 2. The simulation: K looks, same seeded A/A draws for both rules.
+  // 2. The simulation: K looks, same seeded A/A draws for both rules. The plain case, without a horizon.
   const K = tl.K;
-  const c = cFor(K);
+  const c = cFor(K, null);
   const simBase = { K, sims: SIM_COUNT, seed: SIM_SEED };
   const naive = simulateFalseWins({ ...simBase, rule: { kind: "naive" } });
   const bound = simulateFalseWins({ ...simBase, rule: { kind: "boundary", c } });

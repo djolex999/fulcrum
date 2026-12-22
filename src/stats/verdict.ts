@@ -65,16 +65,20 @@ export interface Timeline {
   source: "export_csv";
 }
 
-// The boundary constant c depends only on K, so we compute it once per K and reuse it.
-const cCache = new Map<number, number>();
-/** Boundary constant for K looks: the precomputed table, else a (memoized) simulation calibration. */
-export function cFor(K: number): number {
-  const known = C_TABLE[K];
+// The boundary constant c depends only on the test plan (K and the goal's horizon), never on the data, so it
+// is fixed before the test starts. We compute it once per pair and reuse it.
+const cCache = new Map<string, number>();
+/** Boundary constant for K looks and a horizon: the precomputed table, else a (memoized) simulation calibration. */
+export function cFor(K: number, horizonDays: number | null): number {
+  // A horizon longer than the whole plan leaves no look to judge, so there is nothing to calibrate for.
+  const h = horizonDays !== null && horizonDays < 7 * K ? horizonDays : 0;
+  const known = C_TABLE[K]?.[h];
   if (known !== undefined) return known;
-  let c = cCache.get(K);
+  const key = `${K}:${h}`;
+  let c = cCache.get(key);
   if (c === undefined) {
-    c = calibrateC(K);
-    cCache.set(K, c);
+    c = calibrateC(K, h);
+    cCache.set(key, c);
   }
   return c;
 }
@@ -292,7 +296,7 @@ export function judgeTest(plan: TestPlan, data: Dataset, opts: { asOf?: Date; me
   }
 
   // Boundary check: the bar is c * sqrt(K / k), very high at look 1 and lowest at look K.
-  const c = cFor(K);
+  const c = cFor(K, plan.horizonDays);
   const bound = boundary(c, K, k);
   const crossed = Math.abs(stats.z) >= bound;
   // WINNER if crossed. If not, CONTINUE while more looks remain, NO_WINNER once the last look has passed.
@@ -351,7 +355,7 @@ export function testTimeline(plan: TestPlan, data: Dataset, opts: { metric?: Met
   const metric = opts.metric ?? goal;
   const isGoal = metric === goal;
   const { K, KSource } = kInfo(plan, opts.fallbackK);
-  const c = cFor(K);
+  const c = cFor(K, plan.horizonDays);
   // Show only whole weeks, and never more than K.
   const lastFull = Math.min(K, Math.floor((data.dataEnd.getTime() - pd.firstInstall) / WEEK_MS));
 

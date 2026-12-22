@@ -41,7 +41,7 @@ function render(s: Story): string {
   out.push("");
   out.push(`2. WHY THE BOUNDARY: SIMULATION (${s.simulation.sims.toLocaleString("en-US")} A/A tests, K = ${s.simulation.K}, seed ${s.simulation.seed})`);
   out.push(`   Weekly peeking at p < 0.05: ${pct(s.simulation.naive)} false winners.`);
-  out.push(`   Fulcrum boundary (c = ${s.simulation.c}): ${pct(s.simulation.boundary)} false winners.`);
+  out.push(`   Fulcrum boundary (c = ${s.simulation.c}): ${pct(s.simulation.boundary)} false winners. Goals with a horizon use a higher c, also set for 5%.`);
   out.push("");
   out.push(`3. ONBOARDING: THE DECISION TIMELINE (goal ${o.goalMetric})`);
   const next = o.notYet.nextLookDate === null ? "" : ` Next look: ${o.notYet.nextLookDate}.`;
