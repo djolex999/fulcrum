@@ -75,7 +75,7 @@ describe.skipIf(!real)("verdicts on real data", () => {
     expect(v.goalSource).toBe("test_plan");
     expect(v.lookK).toBe(9);
     expect(Math.abs(Math.abs(v.z ?? 0) - 4.34)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs((v.boundary ?? 0) - 2.71)).toBeLessThanOrEqual(0.02);
+    expect(Math.abs((v.boundary ?? 0) - 2.9)).toBeLessThanOrEqual(0.01);
     const t = testTimeline(onb, d, {});
     expect(t.firstCrossing?.k).toBe(9);
     expect(t.firstCrossing?.arm).toBe("onb_weekly");
@@ -92,7 +92,7 @@ describe.skipIf(!real)("verdicts on real data", () => {
     expect(Math.abs(v.z as number)).toBeLessThan(v.boundary as number);
     expect(v.verdict).toBe("CONTINUE");
     expect(v.code).toBeUndefined();
-    expect(v.boundary as number).toBeCloseTo(3.32, 2);
+    expect(v.boundary as number).toBeCloseTo(3.42, 2);
     expect(v.KSource).toBe("fallback");
     // a date-only as_of (midnight UTC) from an agent lands on the same look
     const dateOnly = judgeTest(settings, d, { asOf: new Date("2026-08-16") });
@@ -186,7 +186,7 @@ describe.skipIf(!real)("verdicts on real data", () => {
     expect(a.boundary).not.toBeNull();
     expect(b.boundary).not.toBe(a.boundary);
     expect(b.boundary as number).toBeGreaterThan(a.boundary as number);
-    expect(a.boundary).toBeCloseTo(boundary(2.1, 15, 9), 10);
+    expect(a.boundary).toBeCloseTo(boundary(2.25, 15, 9), 10);
   });
 
   it("INVALID_AS_OF", async () => {

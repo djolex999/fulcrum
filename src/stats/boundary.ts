@@ -10,6 +10,8 @@
  * Model: K equally spaced looks, independent N(0,1) increments under the null,
  * S_k = sum of the first k increments, z_k = S_k / sqrt(k). A false win is any look
  * k in 1..K with |z_k| > threshold_k (naive: 1.96; boundary: c * sqrt(K/k)).
+ * With a horizon of H days only users installed at least H days before a look count, so look k holds
+ * max(0, k - H/7) weeks of installs: early looks are empty, the first valid one is small, and c must be higher.
  */
 
 const NAIVE_THRESHOLD = 1.96;
@@ -19,8 +21,8 @@ const C_LOW = 1.5;
 const C_HIGH = 4;
 const BISECTIONS = 40;
 
-// The bar at look k of K. With c = 2.1 and K = 15: look 1 needs |z| >= 8.1 (nearly impossible, early
-// data is noisy), look 9 needs 2.71, look 15 needs 2.1. Late looks have more data, so we trust them more.
+// The bar at look k of K. With c = 2.11 and K = 15: look 1 needs |z| >= 8.2 (nearly impossible, early
+// data is noisy), look 9 needs 2.72, look 15 needs 2.11. Late looks have more data, so we trust them more.
 export function boundary(c: number, K: number, k: number): number {
   if (!Number.isInteger(K) || K < 1) throw new RangeError(`K must be an integer >= 1, got ${K}`);
   if (!Number.isInteger(k) || k < 1 || k > K) throw new RangeError(`k must be an integer in 1..${K}, got ${k}`);
@@ -63,19 +65,26 @@ function normalSource(rand: () => number): () => number {
  * A sim is a false win under the naive rule iff maxAbsZ > 1.96, and under the boundary
  * with constant c iff maxScaledZ > c (|z_k| > c*sqrt(K/k) <=> |z_k|*sqrt(k/K) > c).
  */
-function simulateStats(K: number, sims: number, seed: number): { maxAbsZ: Float64Array; maxScaledZ: Float64Array } {
+function simulateStats(K: number, horizonDays: number, sims: number, seed: number): { maxAbsZ: Float64Array; maxScaledZ: Float64Array } {
   if (!Number.isInteger(K) || K < 1) throw new RangeError(`K must be an integer >= 1, got ${K}`);
   if (!Number.isInteger(sims) || sims < 1) throw new RangeError(`sims must be an integer >= 1, got ${sims}`);
+  if (!(horizonDays >= 0)) throw new RangeError(`horizonDays must be >= 0, got ${horizonDays}`);
   const normal = normalSource(mulberry32(seed));
+  // Weeks of eligible installs at look k (assumes a steady install rate).
+  const info = Array.from({ length: K }, (_, i) => Math.max(0, i + 1 - horizonDays / 7));
   const maxAbsZ = new Float64Array(sims);
   const maxScaledZ = new Float64Array(sims);
   for (let i = 0; i < sims; i++) {
     let s = 0;
+    let prev = 0;
     let mz = 0;
     let ms = 0;
     for (let k = 1; k <= K; k++) {
-      s += normal();
-      const z = Math.abs(s) / Math.sqrt(k);
+      const n = info[k - 1] ?? 0;
+      if (n === 0) continue; // nobody has the full horizon yet: not a look
+      s += Math.sqrt(n - prev) * normal();
+      prev = n;
+      const z = Math.abs(s) / Math.sqrt(n);
       if (z > mz) mz = z;
       const sc = z * Math.sqrt(k / K);
       if (sc > ms) ms = sc;
@@ -97,11 +106,13 @@ function fractionAbove(values: Float64Array, threshold: number): number {
 // false winners) and with the boundary (about 5%). Same simulated data, different stopping rule.
 export function simulateFalseWins(opts: {
   K: number;
+  /** The goal's horizon. Omitted or null: every install counts at once. */
+  horizonDays?: number | null;
   rule: { kind: "boundary"; c: number } | { kind: "naive" };
   sims: number;
   seed: number;
 }): number {
-  const { maxAbsZ, maxScaledZ } = simulateStats(opts.K, opts.sims, opts.seed);
+  const { maxAbsZ, maxScaledZ } = simulateStats(opts.K, opts.horizonDays ?? 0, opts.sims, opts.seed);
   return opts.rule.kind === "naive"
     ? fractionAbove(maxAbsZ, NAIVE_THRESHOLD)
     : fractionAbove(maxScaledZ, opts.rule.c);
@@ -115,8 +126,8 @@ export function simulateFalseWins(opts: {
  * reused across all iterations (common random numbers, so the rate is monotone in c).
  * Deterministic per seed.
  */
-export function calibrateC(K: number, target = 0.05, seed = 1): number {
-  const { maxScaledZ } = simulateStats(K, CALIBRATION_SIMS, seed);
+export function calibrateC(K: number, horizonDays = 0, target = 0.05, seed = 1): number {
+  const { maxScaledZ } = simulateStats(K, horizonDays, CALIBRATION_SIMS, seed);
   let lo = C_LOW;
   let hi = C_HIGH;
   for (let i = 0; i < BISECTIONS; i++) {
@@ -128,11 +139,9 @@ export function calibrateC(K: number, target = 0.05, seed = 1): number {
 }
 
 /**
- * Precomputed constants, rounded to 2 decimals. 15 is the planned value; an independent 2M-sim
- * check puts the exact c for 5% at about 2.11, and calibrateC(15) (40k sims, seed 1) gives 2.128
- * from sampling noise. 10 and 20 are omitted: at 40k sims calibrateC is only good to about
- * +/-0.02, so those entries would not be trustworthy.
+ * Precomputed constants: C_TABLE[K][horizon in days], 0 = no horizon. From 2M simulated A/A tests each
+ * (good to about +/-0.002). Any other K or horizon is calibrated on first use at 40k sims (+/-0.02).
  */
-export const C_TABLE: Readonly<Record<number, number>> = {
-  15: 2.1,
+export const C_TABLE: Readonly<Record<number, Readonly<Record<number, number>>>> = {
+  15: { 0: 2.11, 7: 2.12, 14: 2.131, 30: 2.165, 60: 2.25 },
 };

@@ -141,7 +141,7 @@ describe.skipIf(!real)("real verdicts behind the MCP tools", () => {
     expect(r.json.status).toBe("blocked");
     const ev = r.json.evidence as { K: number; look_k: number; boundary: number };
     expect(ev.K).toBe(10);
-    expect(ev.boundary).toBeCloseTo(boundary(cFor(10), 10, ev.look_k), 10);
+    expect(ev.boundary).toBeCloseTo(boundary(cFor(10, 30), 10, ev.look_k), 10);
     const j = await call("judge_test", { test_id: "t-set", as_of: "2026-08-16" });
     expect(j.json).toMatchObject({ K: 10, K_source: "fallback" });
     const t = await call("test_timeline", { test_id: "t-set" });
