@@ -46,9 +46,10 @@ Shortened paraphrases; the point is what each brief withholds or narrows.
 
 ## What AI got wrong, and how we caught it
 
-- **A demo scene that wasn't true.** The plan's centerpiece was "Settings looked like a winner on 2 Sep". An independent subagent that saw only the raw CSV re-computed it: p 0.26, not significant. We dropped the scene and rebuilt the demo around 16 Aug, the only naive-significant look, and say it is fragile. These are two different scenes on the same test: 2 Sep (p 0.26) was cut; 16 Aug (naive p 0.045, z 2.00 against a boundary of 3.32) is the one the README and `npm run demo:story` show.
+- **A demo scene that wasn't true.** The plan's centerpiece was "Settings looked like a winner on 2 Sep". An independent subagent that saw only the raw CSV re-computed it: p 0.26, not significant. We dropped the scene and rebuilt the demo around 16 Aug, the only naive-significant look, and say it is fragile. These are two different scenes on the same test: 2 Sep (p 0.26) was cut; 16 Aug (naive p 0.045, z 2.00 against a boundary of 3.32 at the event, 3.42 since the recalibration below) is the one the README and `npm run demo:story` show.
 - **A self-approval hole.** The first approval page let the agent approve its own request with `curl`. A reviewer that saw only the diff found it; we added a single-use login, a session cookie, CSRF and Origin/Host checks, plus a test.
 - **A real agent took a different path than the tests assumed.** In the live run the agent read "completed" and gave up instead of filing a replay; the tool description was the cause, not the agent. Fixed the description and the `NOT_LIVE` order, with a test.
+- **A boundary that let through more than 5%.** An audit after the event (Dec 2026, Claude Opus 5.6) found that c = 2.1 assumed data from week 1. With a horizon the early looks are empty, and shuffling the arms of the real tests gave about 7.5% false wins for Onboarding and about 6% for Settings. c is now calibrated per horizon. The boundary moved from 2.71 to 2.90 (Onboarding, week 9) and from 3.32 to 3.42 (Settings, 16 Aug); both verdicts stayed the same. A fresh reviewer re-derived the constants by numeric integration (4.98 to 5.01% for every horizon), and a test now shuffles the arms on the real data. Numbers elsewhere in this log are the ones from the event.
 
 ## What we'd never delegate to AI
 
