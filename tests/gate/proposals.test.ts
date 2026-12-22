@@ -238,6 +238,47 @@ describe("propose_test through the gate", () => {
     expect(gate.pending()).toHaveLength(0);
   });
 
+  it("AC-POLICY two approvals at the same moment cannot exceed the daily write limit", async () => {
+    policyState = { ok: true, policy: { ...POLICY, allowedPlacements: ["ai_limit_reached", "main"], dailyWriteLimit: 1 } };
+    tests = [];
+    const { call, gate } = await setup();
+    const a = String((await call("propose_test", PROPOSAL)).json.action_id);
+    const b = String((await call("propose_test", { ...PROPOSAL, placement: "main" })).json.action_id);
+    const done = await Promise.all([gate.approve(a, "Djordje"), gate.approve(b, "Djordje")]);
+    expect(order).toEqual(["create"]);
+    expect(done.map((d) => d.status).sort()).toEqual(["blocked", "executed"]);
+    expect(done.find((d) => d.status === "blocked")?.policyRule).toBe("daily_write_limit");
+  });
+
+  // Through the real CLI wrapper: only a clear rejection proves that nothing was written.
+  const apiError = (status: number) => ({ stdout: JSON.stringify({ error: { message: "no", status } }), stderr: "", code: 4 });
+  it.each([
+    ["a 400 rejection", apiError(400), "pending"],
+    ["a 404 rejection", apiError(404), "pending"],
+    ["a server error", apiError(500), "blocked"],
+    ["a request timeout (408)", apiError(408), "blocked"],
+    ["a killed, hung call", { stdout: "", stderr: "timed out after 60000 ms", code: 1 }, "blocked"],
+    ["a reply without a test id", { stdout: "{}", stderr: "", code: 0 }, "blocked"],
+  ])("AC-POLICY daily write limit 1: after %s the next proposal is as expected", async (_name, createResult, next) => {
+    const run: Runner = async (_f, args) => (args[1] === "create" ? createResult : { stdout: JSON.stringify({ data: [] }), stderr: "", code: 0 });
+    const cli = createAdaptyCli({ appId: "app", token: "tok", run });
+    const policy: PolicyState = { ok: true, policy: { ...POLICY, dailyWriteLimit: 1 } };
+    const proposals = createProposals({ cli, ledger: createLedger(join(dir, "uncertain.jsonl")), policy });
+    const ask = () =>
+      proposals.requestProposal({
+        placement: { id: "pl-ai", developerId: "ai_limit_reached", title: "AI edits limit reached" },
+        flows: [{ flowId: "fl-pro", flowName: "Pro" }, { flowId: "fl-3p", flowName: "3 plans" }],
+        challengerWeight: 50,
+        audience: "all",
+        hypothesis: "h",
+        title: "t",
+      });
+    expect((await proposals.approve((await ask()).actionId, "Djordje")).status).toBe("failed");
+    const r = await ask();
+    expect(r.status).toBe(next);
+    expect(r.policyRule).toBe(next === "blocked" ? "daily_write_limit" : undefined);
+  });
+
   it("AC-POLICY a live paywall test on the placement blocks too, not only flow tests", async () => {
     const live = sum("Paywall test", "live", "AI edits limit reached");
     const cli = { listTests: async (type?: string) => (type === "paywall" ? [live] : []) };

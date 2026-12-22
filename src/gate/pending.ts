@@ -5,7 +5,7 @@
 // Everything is in memory; the ledger (append-only) is the durable audit trail.
 
 import { randomUUID } from "node:crypto";
-import { AdaptyCliError, type AdaptyCli } from "../adapty/cli.js";
+import { AdaptyCliError, isNotWritten, type AdaptyCli } from "../adapty/cli.js";
 import type { ApprovedStop } from "../adapty/types.js";
 import { redactSecrets } from "../safety/secrets.js";
 import type { ActionStatus, Ledger } from "./ledger.js";
@@ -91,7 +91,7 @@ export function createGate(deps: {
     return { ...rest };
   };
 
-  function record(a: Action, tool: string): void {
+  function record(a: Action, tool: string, notWritten = false): void {
     ledger.append({
       id: a.actionId,
       ts: now().toISOString(),
@@ -103,6 +103,7 @@ export function createGate(deps: {
       reason: a.reason,
       ...(a.approvedBy !== undefined ? { approvedBy: a.approvedBy } : {}),
       ...(a.cliExit !== undefined ? { cliExit: a.cliExit } : {}),
+      ...(notWritten ? { notWritten } : {}),
     });
   }
 
@@ -299,6 +300,7 @@ export function createGate(deps: {
 
       // The only place an ApprovedStop is constructed.
       const token = { abTestId: a.testId, winnerArmId: a.winnerArmId } as ApprovedStop;
+      let notWritten = false;
       try {
         await cli.stopTest(token);
         a.status = "executed";
@@ -307,10 +309,11 @@ export function createGate(deps: {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         a.status = "failed";
+        notWritten = isNotWritten(err);
         if (err instanceof AdaptyCliError) a.cliExit = err.code;
         a.reason = redactSecrets(`stop call failed or could not be confirmed: ${msg}`);
       }
-      record(a, "execute_stop");
+      record(a, "execute_stop", notWritten);
       return view(a);
     } finally {
       a.inFlight = false;

@@ -241,6 +241,20 @@ describe("gate", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("AC-7 a failed stop is marked notWritten in the ledger only when that is certain", async () => {
+    for (const certain of [true, false]) {
+      stopImpl = async () => {
+        throw certain ? Object.assign(new Error("no stop was sent"), { notWritten: true }) : new Error("timed out");
+      };
+      const { gate, ledger } = setup(winner);
+      const { actionId } = await gate.requestStop(REQ);
+      await gate.approve(actionId, "djole");
+      const entry = ledger.all().find((e) => e.id === actionId && e.tool === "execute_stop");
+      expect(entry?.status).toBe("failed");
+      expect(entry?.notWritten).toBe(certain ? true : undefined);
+    }
+  });
+
   it("DUPLICATE_PENDING", async () => {
     const { gate } = setup(winner);
     const first = await gate.requestStop(REQ);
