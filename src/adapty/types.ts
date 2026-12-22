@@ -5,7 +5,7 @@ export interface AbTestSummary {
   title: string;
   state: AbTestState;
   placementTitle: string;
-  /** The placement id; live-test policy matches on this, never on the title. Absent only in fakes. */
+  /** The placement id; live-test policy matches on this, never on the title. Absent if Adapty shows no placement. */
   placementId?: string;
 }
 

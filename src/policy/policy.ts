@@ -117,7 +117,10 @@ export function checkCreate(policy: Policy, p: CreateProposal, liveTests: readon
     return {
       ok: false,
       rule: "live_test_on_placement",
-      reason: `a live test '${live.title}' is already running on this placement; wait until it is stopped, then propose again`,
+      reason:
+        live.placementId === undefined
+          ? `a live test '${live.title}' may be running on this placement: Adapty shows no placement for it, so it cannot be ruled out; a human must check it in Adapty`
+          : `a live test '${live.title}' is already running on this placement; wait until it is stopped, then propose again`,
     };
   }
   if (p.writesToday >= policy.dailyWriteLimit) {
@@ -128,7 +131,7 @@ export function checkCreate(policy: Policy, p: CreateProposal, liveTests: readon
     };
   }
   const notes = here
-    .filter((t) => t.state === "draft")
+    .filter((t) => t.state === "draft" && t.placementId !== undefined)
     .map((t) => `a draft test '${t.title}' already exists on this placement; this proposal does not touch it`);
   const passed = [
     `allowed placement: ${p.placementDeveloperId} is in allowedPlacements`,

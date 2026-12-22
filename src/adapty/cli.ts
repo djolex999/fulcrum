@@ -37,7 +37,8 @@ interface RawTest {
   ab_test_id: string;
   title: string;
   state: AbTestState;
-  placement: { placement_id: string; title: string };
+  /** null in the CLI's own types: a test can have no placement. */
+  placement: { placement_id: string; title: string } | null;
   flows?: { flow_id: string; flow_name: string }[];
 }
 
@@ -46,8 +47,8 @@ function toSummary(t: RawTest): AbTestSummary {
     abTestId: t.ab_test_id,
     title: t.title,
     state: t.state,
-    placementTitle: t.placement.title,
-    placementId: t.placement.placement_id,
+    placementTitle: t.placement?.title ?? "(no placement)",
+    ...(t.placement ? { placementId: t.placement.placement_id } : {}),
   };
 }
 
@@ -96,9 +97,22 @@ export function createAdaptyCli(opts: { appId: string; token: string; run?: Runn
     }
   }
 
-  async function listTests(): Promise<AbTestSummary[]> {
-    const out = await exec(["ab-tests", "list", "--app", opts.appId, "--json"]);
-    return parse<{ data: RawTest[] }>(out, "ab-tests list").data.map(toSummary);
+  // The CLI returns 20 rows by default. Read every page, or a live test on page 2 would be invisible to the policy check.
+  async function listAll<T>(args: string[]): Promise<T[]> {
+    const rows: T[] = [];
+    for (let page = 1, pages = 1; page <= pages; page++) {
+      const out = await exec([...args, "--app", opts.appId, "--page-size", "100", "--page", String(page), "--json"]);
+      const res = parse<{ data?: T[]; meta?: { pagination?: { pages?: number } } }>(out, args.join(" "));
+      if (!Array.isArray(res.data)) throw new AdaptyCliError(`adapty ${args.join(" ")} returned no data list`, 0);
+      rows.push(...res.data);
+      pages = res.meta?.pagination?.pages ?? 1;
+    }
+    return rows;
+  }
+
+  /** One type at a time, as the CLI does: flow tests unless "paywall" is asked for. */
+  async function listTests(type: "flow" | "paywall" = "flow"): Promise<AbTestSummary[]> {
+    return (await listAll<RawTest>(["ab-tests", "list", "--type", type])).map(toSummary);
   }
 
   async function getTest(id: string): Promise<AbTestDetail> {
@@ -119,10 +133,9 @@ export function createAdaptyCli(opts: { appId: string; token: string; run?: Runn
   }
 
   // Read-only lookups used to validate a proposal. Parsing is tolerant: a row missing an id is skipped
-  // rather than guessed. Only the first page is read (the app has a handful of each).
+  // rather than guessed.
   async function listPlacements(): Promise<Placement[]> {
-    const out = await exec(["placements", "list", "--app", opts.appId, "--json"]);
-    const rows = parse<{ data?: Record<string, unknown>[] }>(out, "placements list").data ?? [];
+    const rows = await listAll<Record<string, unknown>>(["placements", "list"]);
     return rows.flatMap((r) =>
       typeof r.id === "string" && typeof r.developer_id === "string"
         ? [{ id: r.id, developerId: r.developer_id, title: typeof r.title === "string" ? r.title : r.developer_id }]
@@ -131,8 +144,7 @@ export function createAdaptyCli(opts: { appId: string; token: string; run?: Runn
   }
 
   async function listFlows(): Promise<Flow[]> {
-    const out = await exec(["flows", "list", "--app", opts.appId, "--json"]);
-    const rows = parse<{ data?: Record<string, unknown>[] }>(out, "flows list").data ?? [];
+    const rows = await listAll<Record<string, unknown>>(["flows", "list"]);
     return rows.flatMap((r) =>
       typeof r.id === "string" && typeof r.name === "string"
         ? [{ id: r.id, name: r.name, status: typeof r.status === "string" ? r.status : "unknown" }]

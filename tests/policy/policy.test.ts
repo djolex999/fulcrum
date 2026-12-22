@@ -73,4 +73,13 @@ describe("AC-POLICY", () => {
     const draft = checkCreate(policy, base, [t("AI limit: Pro vs 3 plans", "draft")]);
     expect(draft).toMatchObject({ ok: true, notes: [expect.stringContaining("AI limit: Pro vs 3 plans")] });
   });
+
+  it("AC-POLICY a test with no placement: live still blocks and says why, draft and archived do not", () => {
+    const policy = (loadPolicy(write(GOOD)) as { policy: Policy }).policy;
+    const base = { placementDeveloperId: "ai_limit_reached", placementId: "pl-ai", challengerWeight: 50, writesToday: 0 };
+    const t = (state: AbTestSummary["state"]): AbTestSummary => ({ abTestId: "x", title: "Lost one", state, placementTitle: "(no placement)" });
+    const live = checkCreate(policy, base, [t("live")]);
+    expect(live).toMatchObject({ ok: false, rule: "live_test_on_placement", reason: expect.stringContaining("Adapty shows no placement for it") });
+    expect(checkCreate(policy, base, [t("draft"), t("archived")])).toMatchObject({ ok: true, notes: [] });
+  });
 });
