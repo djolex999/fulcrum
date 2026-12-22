@@ -8,13 +8,13 @@ Fulcrum is the only door between an AI agent and an Adapty account: the agent ca
 
 - **Demo video (2 min):** [youtu.be/kvZbSLL6XP4](https://youtu.be/kvZbSLL6XP4)
 - **Landing page:** [djolex999.github.io/fulcrum-site](https://djolex999.github.io/fulcrum-site/) ([source](https://github.com/djolex999/fulcrum-site))
-- **Built and tested:** 199 tests (`npm test`, run in CI on the pinned dataset), plus a bypass and abuse suite (`npm run test:attacks`).
+- **Built and tested:** 225 tests (`npm test`, run in CI on the pinned dataset), plus a bypass and abuse suite (`npm run test:attacks`).
 
 ## What it does
 
 - **The agent has no Adapty token and no CLI.** Its only MCP server is Fulcrum ([demo/.mcp.json](demo/.mcp.json)); Adapty's own MCP write tools and `adapty` CLI writes are denied for it. Fulcrum is the only process that holds `ADAPTY_TOKEN`.
 - **The MCP server is its only write path, and none of its tools writes.** `request_stop` and `propose_test` only create pending requests. There is no approve tool.
-- **Every action is checked against [`fulcrum.policy.json`](fulcrum.policy.json)** and the test's declared goal: allowed placements, a traffic cap on the challenger, no live test on the placement, a daily write limit, and a sequential stopping boundary for stops.
+- **Every action is checked first.** A proposed test is checked against [`fulcrum.policy.json`](fulcrum.policy.json): allowed placements, a traffic cap on the challenger, no live test on the placement and a daily write limit. A stop is checked against the test's declared goal and a sequential stopping boundary.
 - **A human approves on a local page the agent can't reach** (127.0.0.1, single-use login link, session cookie, CSRF and Origin/Host checks). Fulcrum judges the request again at approval time and runs the Adapty CLI only if the verdict still holds. A proposed test is created as a draft; starting it stays a human action in Adapty.
 - **Every attempt goes into an append-only ledger**, blocked or approved, with the reason, time and the approver's name.
 - **It fails closed.** A missing or invalid policy file blocks every proposal; if live tests on a placement can't be verified, the proposal is blocked; a pending request expires after 30 minutes; a CLI error marks the action failed and nothing is retried.
@@ -38,13 +38,13 @@ The agent's tools: `list_tests`, `judge_test`, `test_timeline`, `find_signals`, 
 
 An agent that checks a test every hour is the perfect machine for the classic A/B testing mistakes. On the hackathon's synthetic Lumen app:
 
-- **Peeking.** Checking weekly and stopping at p < 0.05 finds a fake winner in about 22% of A/A tests (22.7% over 200,000 simulated tests). Fulcrum's boundary, c·√(K/k) with c = 2.1 and K = 15 looks, cuts that to about 5% (5.2%); c is calibrated by simulation. In the replay, a peeking agent would have shipped the Settings paywall on 16 Aug (naive p 0.045, z 2.00 against a boundary of 3.32); by the end the other arm leads.
+- **Peeking.** Checking weekly and stopping at p < 0.05 finds a fake winner in about 22% of A/A tests (22.7% over 200,000 simulated tests). Fulcrum's boundary, c·√(K/k) with c = 2.11 and K = 15 looks, cuts that to about 5% (5.1%); c is calibrated by simulation. A goal with a horizon leaves the early looks empty, so it gets a higher c for the same 5%: 2.165 for 30 days, 2.25 for 60. In the replay, a peeking agent would have shipped the Settings paywall on 16 Aug (naive p 0.045, z 2.00 against a boundary of 3.42); by the end the other arm leads.
 - **Metric shopping is refused.** A test is judged only on its declared goal. Asking to stop Settings on payer rate instead of revenue returns `METRIC_NOT_GOAL`.
-- **A real winner ships on time.** Onboarding's goal is 60-day revenue, so week 2 is "not yet" and week 9 is the first valid look. It crosses there (z 4.34 vs 2.71), so it ships at week 9 instead of running on: about $19k on a synthetic dataset.
+- **A real winner ships on time.** Onboarding's goal is 60-day revenue, so week 2 is "not yet" and week 9 is the first valid look. It crosses there (z 4.34 vs 2.90), so it ships at week 9 instead of running on: about $19k on a synthetic dataset.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/peeking-dark.svg">
-  <img alt="Settings test, weekly looks: on 16 Aug z reaches 2.00, past the naive 1.96 line (p 0.045) but under Fulcrum's boundary of 3.32; by the last look main_lifetime leads." src="docs/img/peeking-light.svg">
+  <img alt="Settings test, weekly looks: on 16 Aug z reaches 2.00, past the naive 1.96 line (p 0.045) but under Fulcrum's boundary of 3.42; by the last look main_lifetime leads." src="docs/img/peeking-light.svg">
 </picture>
 
 Run `npm run demo:story` to reproduce every number above (`npm run readme:chart` redraws this chart from the same data). All of them come from the synthetic export (`export_csv`), not from real revenue.
@@ -91,6 +91,8 @@ To run the agent against a real Adapty account: put `ADAPTY_TOKEN` in `.env` (se
 - **Gate state is in memory.** Restarting Fulcrum drops pending requests; the ledger on disk is kept. *In production:* pending actions in a database next to the ledger.
 - **One approver, identified by a typed name.** Proposed tests require a name listed in `approvers`; stop approvals record the typed name but don't check the list. The page is local and protected by a one-time login, not by user accounts. *In production:* real sign-in, per-action approver lists, approvals in Slack.
 - **Isolation depends on the agent's client config.** The demo agent's MCP config, deny rules, sandbox and a guard hook keep it away from Adapty, and it runs as the same OS user as Fulcrum. *In production:* Fulcrum runs as a separate service under its own user, so the agent's machine never holds the token.
+- **The 5% assumes a steady install rate.** If installs grow fast during a test, the late looks weigh more and false wins rise: with a 60-day goal to about 5.7% at +25% a week and 7% when installs double weekly; without a horizon to about 7% and 10%. Falling installs make it stricter. Lumen's installs are flat. *In production:* spend the 5% by users actually counted, not by week.
+- **The daily write limit does not block stops.** Stops count toward it, but only proposed tests are held back by it.
 - **Policy's `fallbackHorizonDays` is not read yet.** Every test plan must declare its horizon.
 - **`fallbackK` is read at startup.** Changing it while a test without K in its plan is running changes that test's boundary for the remaining looks. *In production:* K is fixed per test when it starts.
 

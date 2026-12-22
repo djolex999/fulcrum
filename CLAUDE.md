@@ -23,8 +23,8 @@ Any tool that writes to Adapty creates a **pending action** that only executes a
 
 - Judge only on the test's declared goal metric from `test-plans.json`. A request on any other metric is refused (`METRIC_NOT_GOAL`).
 - The horizon comes from the goal (Onboarding: 60-day revenue, so the first valid look is week 9).
-- K and the horizon come from the test plan; without K the engine uses a built-in K = 15 and reports `K_source: "fallback"`.
-- Boundary: `c × sqrt(K/k)` at look k, c calibrated by simulation to about 5% false wins (c = 2.1 for K = 15).
+- K and the horizon come from the test plan; without K the engine uses the policy's `fallbackK` (built-in K = 15 if the policy is invalid) and reports `K_source: "fallback"`.
+- Boundary: `c × sqrt(K/k)` at look k, c calibrated by simulation to about 5% false wins for the plan's K and horizon (K = 15: 2.11 with no horizon, 2.165 for 30 days, 2.25 for 60).
 - Every number carries its source label (`export_csv` or `adapty_metrics`).
 - If a test shows a different number than the spec, fix the spec, not the code.
 
