@@ -238,6 +238,21 @@ describe("propose_test through the gate", () => {
     expect(gate.pending()).toHaveLength(0);
   });
 
+  it("AC-POLICY a live paywall test on the placement blocks too, not only flow tests", async () => {
+    const live = sum("Paywall test", "live", "AI edits limit reached");
+    const cli = { listTests: async (type?: string) => (type === "paywall" ? [live] : []) };
+    const proposals = createProposals({ cli, ledger: createLedger(join(dir, "paywall.jsonl")), policy: policyState });
+    const r = await proposals.requestProposal({
+      placement: { id: "pl-ai", developerId: "ai_limit_reached", title: "AI edits limit reached" },
+      flows: [{ flowId: "fl-pro", flowName: "Pro" }, { flowId: "fl-3p", flowName: "3 plans" }],
+      challengerWeight: 50,
+      audience: "all",
+      hypothesis: "h",
+      title: "t",
+    });
+    expect(r).toMatchObject({ status: "blocked", policyRule: "live_test_on_placement" });
+  });
+
   it("AC-LOOP one ledger entry per request", async () => {
     const { call, ledger } = await setup();
     await call("propose_test", { ...PROPOSAL, challenger_weight: 80 }); // blocked

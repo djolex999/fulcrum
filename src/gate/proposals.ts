@@ -131,9 +131,11 @@ export function createProposals(deps: {
     return ledger.all().filter((e) => e.tool.startsWith("execute_") && e.status === "executed" && e.ts.slice(0, 10) === today).length;
   }
 
+  // Flow and paywall tests: the CLI lists one type at a time, and a live test of either type makes the placement busy.
   async function liveTests(): Promise<AbTestSummary[]> {
     if (!cli.listTests) throw new Error("listing tests is not available");
-    return cli.listTests();
+    const lists = await Promise.all([cli.listTests("flow"), cli.listTests("paywall")]);
+    return [...new Map(lists.flat().map((t) => [t.abTestId, t])).values()];
   }
 
   const invalid = (state: Extract<PolicyState, { ok: false }>): string => `invalid policy: ${state.reason}; every proposal is blocked until fulcrum.policy.json is fixed`;

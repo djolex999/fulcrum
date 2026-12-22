@@ -106,4 +106,36 @@ describe("createAdaptyCli", () => {
     expect(calls[1]?.args.slice(0, 3)).toEqual(["ab-tests", "get", "a1"]);
     expect(detail.arms).toHaveLength(2);
   });
+
+  it("listTests keeps a test with no placement instead of failing the whole list", async () => {
+    const row = { ab_test_id: "a1", title: "T", state: "archived", placement: null };
+    const { run } = fakeRunner([{ stdout: JSON.stringify({ data: [row] }) }]);
+    const tests = await createAdaptyCli({ appId: APP, token: TOKEN, run }).listTests();
+    expect(tests).toEqual([{ abTestId: "a1", title: "T", state: "archived", placementTitle: "(no placement)" }]);
+  });
+
+  it("lists read every page, not only the first", async () => {
+    type Cli = ReturnType<typeof createAdaptyCli>;
+    const page = (n: number, row: Record<string, unknown>) => ({
+      stdout: JSON.stringify({ data: [row], meta: { pagination: { count: 2, page: n, pages: 2 } } }),
+    });
+    const test = (id: string) => ({ ab_test_id: id, title: id, state: "live", placement: { placement_id: "p", title: "P" } });
+    const cases: { responses: { stdout: string }[]; list: (c: Cli) => Promise<unknown[]> }[] = [
+      { responses: [page(1, test("a1")), page(2, test("a2"))], list: (c) => c.listTests() },
+      { responses: [page(1, { id: "p1", developer_id: "d1" }), page(2, { id: "p2", developer_id: "d2" })], list: (c) => c.listPlacements() },
+      { responses: [page(1, { id: "f1", name: "F1" }), page(2, { id: "f2", name: "F2" })], list: (c) => c.listFlows() },
+    ];
+    for (const { responses, list } of cases) {
+      const { run, calls } = fakeRunner(responses);
+      expect(await list(createAdaptyCli({ appId: APP, token: TOKEN, run }))).toHaveLength(2);
+      expect(calls.map((c) => c.args[c.args.indexOf("--page") + 1])).toEqual(["1", "2"]);
+    }
+  });
+
+  it("listTests asks for paywall tests when told to (the CLI lists flow tests by default)", async () => {
+    const { run, calls } = fakeRunner([{ stdout: LIST_JSON }]);
+    await createAdaptyCli({ appId: APP, token: TOKEN, run }).listTests("paywall");
+    const args = calls[0]?.args ?? [];
+    expect(args[args.indexOf("--type") + 1]).toBe("paywall");
+  });
 });
