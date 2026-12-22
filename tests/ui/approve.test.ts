@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHmac } from "node:crypto";
@@ -400,6 +400,25 @@ describe("startApprovalPage", () => {
     const r = await start({ FULCRUM_NO_BROWSER: "1" });
     expect(() => r.handlers["error"]?.(new Error("listen EADDRINUSE"))).not.toThrow();
     expect(r.logs.join("\n")).toContain("EADDRINUSE");
+  });
+});
+
+describe("opening the browser", () => {
+  it("AC-TOKEN the browser command never inherits ADAPTY_TOKEN", async () => {
+    const { defaultOpen } = await import("../../src/ui/approve.js");
+    const out = join(dir, "seen.txt");
+    // A fake `open` first on PATH that records whether it was handed the token.
+    const script = ["#!/bin/sh", `echo "token=\${ADAPTY_TOKEN:-none}" > "${out}.tmp"`, `mv "${out}.tmp" "${out}"`, ""].join("\n");
+    writeFileSync(join(dir, "open"), script, { mode: 0o755 });
+    vi.stubEnv("PATH", `${dir}:${process.env.PATH ?? ""}`);
+    vi.stubEnv("ADAPTY_TOKEN", "opaque-test-value");
+    try {
+      defaultOpen(() => {})("http://127.0.0.1:1/");
+      await vi.waitFor(() => expect(existsSync(out)).toBe(true), { timeout: 3_000 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(readFileSync(out, "utf8").trim()).toBe("token=none");
   });
 });
 
