@@ -404,21 +404,24 @@ describe("startApprovalPage", () => {
 });
 
 describe("opening the browser", () => {
-  it("AC-TOKEN the browser command never inherits ADAPTY_TOKEN", async () => {
+  it("AC-TOKEN the browser command gets PATH and HOME, and no other variable of the Fulcrum process", async () => {
     const { defaultOpen } = await import("../../src/ui/approve.js");
     const out = join(dir, "seen.txt");
-    // A fake `open` first on PATH that records whether it was handed the token.
-    const script = ["#!/bin/sh", `echo "token=\${ADAPTY_TOKEN:-none}" > "${out}.tmp"`, `mv "${out}.tmp" "${out}"`, ""].join("\n");
+    // A fake `open` first on PATH that records the names of the variables it was handed.
+    const script = ["#!/bin/sh", `env | cut -d= -f1 > "${out}.tmp"`, `mv "${out}.tmp" "${out}"`, ""].join("\n");
     writeFileSync(join(dir, "open"), script, { mode: 0o755 });
     vi.stubEnv("PATH", `${dir}:${process.env.PATH ?? ""}`);
-    vi.stubEnv("ADAPTY_TOKEN", "opaque-test-value");
+    const secrets = ["ADAPTY_TOKEN", "ANTHROPIC_API_KEY", "ANY_FUTURE_SECRET"];
+    for (const name of secrets) vi.stubEnv(name, "opaque-test-value");
     try {
       defaultOpen(() => {})("http://127.0.0.1:1/");
       await vi.waitFor(() => expect(existsSync(out)).toBe(true), { timeout: 3_000 });
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(readFileSync(out, "utf8").trim()).toBe("token=none");
+    const names = readFileSync(out, "utf8").trim().split("\n");
+    expect(names).toEqual(expect.arrayContaining(["PATH", "HOME"]));
+    expect(names.filter((n) => secrets.includes(n))).toEqual([]);
   });
 });
 
